@@ -1,0 +1,33 @@
+# Автозапуск Space на Hugging Face: каждые 30 минут проверяет, не спит ли бот,
+# и если спит — запускает. Секрет HF_TOKEN хранится в настройках репозитория.
+name: Wake HF Space
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Проверить Space и запустить, если спит
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_ID: anids/newsbot
+        run: |
+          pip install -q huggingface_hub
+          python - <<'PYEOF'
+          import os
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          space = os.environ["SPACE_ID"]
+          stage = str(api.get_space_runtime(space).stage)
+          print("Состояние Space:", stage)
+          if "SLEEPING" in stage:
+              api.restart_space(space)
+              print("Space спал — запрос на запуск отправлен.")
+          else:
+              print("Space не спит — ничего делать не нужно.")
+          PYEOF
