@@ -1,15 +1,16 @@
-# Автозапуск Space на Hugging Face: каждые 30 минут проверяет, не спит ли бот,
-# и если спит — запускает. Секрет HF_TOKEN хранится в настройках репозитория.
+# Автозапуск Space на Hugging Face: каждые 15 минут проверяет, не спит ли бот,
+# и если спит (или упал) — запускает. Секрет HF_TOKEN хранится в настройках репозитория.
 name: Wake HF Space
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch: {}
 
 jobs:
   wake:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Проверить Space и запустить, если спит
         env:
@@ -18,16 +19,27 @@ jobs:
         run: |
           pip install -q huggingface_hub
           python - <<'PYEOF'
-          import os
+          import os, sys, time
           from huggingface_hub import HfApi
 
-          api = HfApi(token=os.environ["HF_TOKEN"])
+          token = os.environ.get("HF_TOKEN", "").strip()
+          if not token:
+              sys.exit("ОШИБКА: секрет HF_TOKEN не задан или пустой (Settings → Secrets → Actions).")
+          api = HfApi(token=token)
           space = os.environ["SPACE_ID"]
-          stage = str(api.get_space_runtime(space).stage)
+
+          rt = api.get_space_runtime(space)
+          stage = str(rt.stage)
           print("Состояние Space:", stage)
-          if "SLEEPING" in stage:
+          print("Подробности:", getattr(rt, "raw", rt))
+
+          if any(s in stage for s in ("SLEEPING", "STOPPED", "RUNTIME_ERROR")):
+              print("Space не работает — отправляю запрос на запуск...")
               api.restart_space(space)
-              print("Space спал — запрос на запуск отправлен.")
+              time.sleep(45)
+              print("Состояние после запроса:", str(api.get_space_runtime(space).stage))
+          elif "PAUSED" in stage:
+              print("Space поставлен на паузу вручную — не трогаю.")
           else:
-              print("Space не спит — ничего делать не нужно.")
+              print("Space работает — ничего делать не нужно.")
           PYEOF
